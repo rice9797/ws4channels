@@ -1,5 +1,17 @@
 # Latest Update
 
+10/21/2026 version2.5.2 Added another attempt to fix rare stream freezes
+
+10/03/2026 version2.5.1 - fix kiosk step (workingPage -> page)
+10/03/2026 version2.5  Added updates for upcoming Ws4kp v8.0 update
+
+08/31/2026 version2.4 - Added ffmpeg-side logging (segment watchdog, progress tracking, stderr capture); removed capture-side hang watchdog (proven unnecessary).
+
+08/16/2026 version2.3 Added more logging.  Added another attempt to fix rare stream being more than 3 minutes behind and racing catchup. 
+
+08/10/2026 version2.2  Added another attempt to fix rare stream being more than 3 minutes behind and racing catchup.  Updates so regional maps and radar are drawn full-screen and properly centered on the user's location.
+
+
 07/11/2026 version2.1  Added attempt to fix rare stream being more than 3 minutes behind and racing catchup.  Added better logging to troubleshoot this issue.http://<host>:9798/health
 
 05/04/2026
@@ -30,7 +42,8 @@ docker run -d \
 
 
 # Known Bugs
-Rare cases of the stream getting 30+ minutes behind and racing to catch up after stream is played long term.
+Rare cases of the stream stuttering or falling behind and racing to catch up after stream is played long term. If you encounter this use environment variable FRAME_RATE=3 
+Version 2.5.2 is another attempt to fix this issue. 
 
 # ws4channels
 
