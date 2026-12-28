@@ -12,9 +12,16 @@ const IDLE_MINUTES = parseFloat(process.env.ON_DEMAND_IDLE_MINUTES) > 0
 
 const START_TIMEOUT_MS = 25000;
 const CHECK_INTERVAL_MS = 5000;
-// Let the page finish loading its data before pausing it.
-const FREEZE_AFTER_IDLE_MS = 60000;
+// Let the page finish loading its data before resting it.
+const REST_AFTER_IDLE_MS = 60000;
 const BROWSER_PING_TIMEOUT_MS = 10000;
+const START_PING_TIMEOUT_MS = 2000;
+// Screenshot time limits. A healthy one takes well under a second.
+const FIRST_SHOT_TIMEOUT_MS = 3000;
+const SHOT_TIMEOUT_MS = 6000;
+// How often to check, while idle, that the page can still be captured.
+const PROBE_INTERVAL_MS = 60000;
+const REPAIR_RETRY_MS = 60000;
 const BROWSER_FAILURES_UNHEALTHY = 2;
 
 const waitFor = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -23,47 +30,107 @@ const log = msg => console.log(`[${new Date().toISOString()}] On-demand: ${msg}`
 // Extra ffmpeg options that get the first HLS segment out sooner: don't probe
 // the frame pipe, don't buffer frames in x264, and make a 1s first segment.
 const inputOptions = ENABLED ? ['-probesize 32', '-analyzeduration 0'] : [];
-const outputOptions = ENABLED ? ['-tune zerolatency', '-force_key_frames 1', '-hls_init_time 1'] : [];
+// yuv420p: from PNG input x264 would otherwise pick 4:4:4, which most TVs can't decode.
+const outputOptions = ENABLED ? ['-tune zerolatency', '-force_key_frames 1', '-hls_init_time 1', '-pix_fmt yuv420p'] : [];
 
 let hooks = null;          // functions supplied by index.js
 let state = 'idle';        // idle | starting | streaming
 let starting = null;       // promise for the start in progress
 let lastRequestAt = 0;
-let startFailed = false;
+let needsRepair = false;   // the last start failed and nothing has worked since
+let repairFailed = false;  // and trying again ourselves failed too
+let repairing = false;
+let lastRepairAt = 0;
 let warm = false;          // the browser has loaded the page successfully
 let warming = null;        // promise for the browser launch in progress
 let browserFailures = 0;
 
 let idleSince = 0;
-let frozenPage = null;     // the page currently paused, if any
-let session = null;        // DevTools session used to pause it
+let lastProbeAt = 0;
+let generation = 0;        // bumped to discard screenshots still in flight
+let shotSinceStart = false;
+let relaunchedAfterHang = false;
 
-// Pause or resume the page. A paused page uses no CPU but stays loaded.
-async function setFrozen(frozen) {
+const withTimeout = (promise, ms) => {
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise((resolve, reject) => { timer = setTimeout(reject, ms, new Error('timed out')); }),
+  ]).finally(() => clearTimeout(timer));
+};
+
+// Forget any screenshot in flight, so it can't block or disturb what comes next.
+function resetCapture() {
+  generation++;
+  hooks.resetCapture();
+}
+
+// Give every screenshot on this page a time limit. A screenshot that is too late,
+// or belongs to an earlier session, never settles, so upstream's capture loop
+// never sees its frame or its error.
+function guard(page) {
+  if (!ENABLED) return;
+  const screenshot = page.screenshot.bind(page);
+  page.screenshot = options => new Promise((resolve, reject) => {
+    if (warming) return; // being replaced: startBrowser resets the capture state
+    const mine = generation;
+    const limit = shotSinceStart || relaunchedAfterHang ? SHOT_TIMEOUT_MS : FIRST_SHOT_TIMEOUT_MS;
+    const timer = setTimeout(() => {
+      if (mine === generation) recover(`screenshot hung for ${limit}ms`);
+    }, limit);
+    screenshot(options).then(image => {
+      clearTimeout(timer);
+      if (mine !== generation) return;
+      shotSinceStart = true;
+      resolve(image);
+    }, err => {
+      clearTimeout(timer);
+      if (mine === generation) reject(err);
+    });
+  });
+}
+
+// Replace a browser that can't be captured. ffmpeg, if running, stays up.
+function recover(reason) {
+  log(`${reason}, relaunching the browser`);
+  relaunchedAfterHang = true;
+  resetCapture();
+  warmBrowser(reason).catch(() => { if (state === 'streaming') halt(); });
+}
+
+// Capture one pixel, to find a hung page before a viewer does.
+async function probe() {
   const { page } = hooks.get();
-  if (frozen === (frozenPage === page)) return;
+  const mine = generation;
+  lastProbeAt = Date.now();
   try {
-    if (frozen) session = await page.target().createCDPSession();
-    await session.send('Page.setWebLifecycleState', { state: frozen ? 'frozen' : 'active' });
-    frozenPage = frozen ? page : null;
+    await withTimeout(page.screenshot({ type: 'png', clip: { x: 0, y: 0, width: 1, height: 1 } }), SHOT_TIMEOUT_MS + 1000);
   } catch (err) {
-    log(`could not ${frozen ? 'pause' : 'resume'} the page: ${err.message}`);
-    frozenPage = null;
+    log(`idle screenshot failed: ${err.message}`);
+    if (mine === generation && state === 'idle') await warmBrowser('idle screenshot failed');
   }
 }
 
-const isHealthy = () => !startFailed && browserFailures < BROWSER_FAILURES_UNHEALTHY;
+// Stop or restart ws4kp's slideshow with its own play button. The page keeps
+// running, so its clock and weather data stay current, but it uses less CPU.
+async function setResting(resting) {
+  const { page } = hooks.get();
+  try {
+    await withTimeout(page.evaluate(rest => {
+      const button = document.querySelector('#NavigatePlay');
+      if (button && (button.title === 'Pause') === rest) button.click();
+    }, resting), START_PING_TIMEOUT_MS);
+  } catch (err) {
+    log(`could not ${resting ? 'pause' : 'resume'} the slideshow: ${err.message}`);
+  }
+}
 
-async function browserAlive() {
+const isHealthy = () => !repairFailed && browserFailures < BROWSER_FAILURES_UNHEALTHY;
+
+async function browserAlive(limit = BROWSER_PING_TIMEOUT_MS) {
   const { browser, page } = hooks.get();
   if (!browser || !browser.isConnected() || !page || page.isClosed()) return false;
-  let timer;
-  const timeout = new Promise(resolve => { timer = setTimeout(resolve, BROWSER_PING_TIMEOUT_MS, false); });
-  // A paused page cannot run script, so only ask the browser itself.
-  const ping = (frozenPage === page ? browser.version() : page.evaluate(() => true)).then(() => true, () => false);
-  const alive = await Promise.race([ping, timeout]);
-  clearTimeout(timer);
-  return alive;
+  return withTimeout(page.evaluate(() => true), limit).then(() => true, () => false);
 }
 
 // Launch (or relaunch) the browser; concurrent callers share one attempt.
@@ -97,6 +164,7 @@ function warmBrowser(reason) {
 
 // Stop screenshots and ffmpeg, leave the browser running, delete HLS files.
 function halt() {
+  resetCapture();
   const { ffmpegProc } = hooks.get();
   if (ffmpegProc) {
     // Killing ffmpeg emits 'error', whose upstream handler would restart it.
@@ -126,8 +194,11 @@ async function startStream() {
   state = 'starting';
   try {
     if (warming) await warming;
-    if (!warm || !(await browserAlive())) await warmBrowser('stream requested');
-    await setFrozen(false);
+    if (!warm || !(await browserAlive(START_PING_TIMEOUT_MS))) await warmBrowser('stream requested');
+    await setResting(false);
+    resetCapture();
+    shotSinceStart = false;
+    relaunchedAfterHang = false;
     removeHlsFiles();
     const browserWait = Date.now() - began;
     await hooks.startTranscoding();
@@ -148,13 +219,33 @@ async function startStream() {
       await waitFor(100);
     }
     state = 'streaming';
-    startFailed = false;
+    needsRepair = repairFailed = false;
     log(`stream playable after ${browserWait + Date.now() - began}ms`);
   } catch (err) {
     log(`stream failed to start: ${err.message}`);
-    startFailed = true;
+    needsRepair = true;
     halt();
+    if (!repairing) setImmediate(repair);
     throw err;
+  }
+}
+
+// After a failed start, don't wait for a viewer to find out whether it works
+// again: replace the browser and try a start. Only if that fails is /health 503.
+async function repair() {
+  if (repairing) return;
+  repairing = true;
+  const began = lastRepairAt = Date.now();
+  try {
+    await warmBrowser('repair after failed start');
+    await ensureStreaming();
+    log('repair worked');
+    if (lastRequestAt < began) halt(); // nobody is waiting for it
+  } catch (err) {
+    repairFailed = true;
+    log(`repair failed: ${err.message}`);
+  } finally {
+    repairing = false;
   }
 }
 
@@ -210,15 +301,20 @@ async function start(indexHooks) {
       halt();
     }
     // While idle nothing else would notice a dead browser.
-    if (checking || warming || state !== 'idle' || hooks.get().isRestartingBrowser) return;
+    if (checking || repairing || warming || state !== 'idle' || hooks.get().isRestartingBrowser) return;
+    if (needsRepair) {
+      if (Date.now() - lastRepairAt > REPAIR_RETRY_MS) await repair();
+      return;
+    }
     checking = true;
     try {
       if (!warm || !(await browserAlive())) await warmBrowser(warm ? 'idle browser not responding' : 'retry');
       else {
         browserFailures = 0;
-        if (state === 'idle' && Date.now() - idleSince > FREEZE_AFTER_IDLE_MS) {
-          await setFrozen(true);
-          if (state !== 'idle') await setFrozen(false); // a viewer arrived meanwhile
+        if (Date.now() - lastProbeAt > PROBE_INTERVAL_MS) await probe();
+        if (state === 'idle' && Date.now() - idleSince > REST_AFTER_IDLE_MS) {
+          await setResting(true);
+          if (state !== 'idle') await setResting(false); // a viewer arrived meanwhile
         }
       }
     } catch {} finally {
@@ -233,4 +329,4 @@ async function start(indexHooks) {
   } catch {} // retried by the interval above
 }
 
-module.exports = { enabled: ENABLED, inputOptions, outputOptions, install, start };
+module.exports = { enabled: ENABLED, inputOptions, outputOptions, install, start, guard };

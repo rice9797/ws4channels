@@ -232,6 +232,7 @@ async function startBrowser(reason = 'initial startup') {
       defaultViewport: null
     });
     page = await browser.newPage();
+    onDemand.guard(page);
     if (PERMALINK_URL) {
       console.log(`Using custom permalink URL: ${PERMALINK_URL}`);
       await page.goto(PERMALINK_URL, { waitUntil: 'networkidle2', timeout: 30000 });
@@ -557,6 +558,7 @@ app.listen(STREAM_PORT, async ()=>{
     startTranscoding,
     stopTranscoding,
     scheduleBrowserRefresh,
+    resetCapture: () => { isCapturing = false; captureStartedAt = null; canWrite = true; },
     get: () => ({ browser, page, ffmpegProc, isRestartingBrowser }),
   });
 });
