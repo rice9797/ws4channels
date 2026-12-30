@@ -159,7 +159,6 @@ By default the stream is encoded around the clock. With `ON_DEMAND=true` it is e
 - A request for the stream (`/stream/stream.m3u8` or a segment) starts the encoder. `/playlist.m3u`, `/guide.xml`, `/health` and `HEAD` requests do not.
 - The first request is held until the stream is playable, usually a few seconds.
 - All viewers share one encoder.
-- The video is encoded as `yuv420p`, which TVs can decode.
 - `/health` returns 200 while idle and includes `mode` and `state` (`idle`, `starting` or `streaming`). After a failed start it replaces the browser and tries again by itself; it returns 503 only if that also fails, or the browser cannot be launched.
 
 ## Music Configuration

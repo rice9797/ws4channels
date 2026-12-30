@@ -30,8 +30,7 @@ const log = msg => console.log(`[${new Date().toISOString()}] On-demand: ${msg}`
 // Extra ffmpeg options that get the first HLS segment out sooner: don't probe
 // the frame pipe, don't buffer frames in x264, and make a 1s first segment.
 const inputOptions = ENABLED ? ['-probesize 32', '-analyzeduration 0'] : [];
-// yuv420p: from PNG input x264 would otherwise pick 4:4:4, which most TVs can't decode.
-const outputOptions = ENABLED ? ['-tune zerolatency', '-force_key_frames 1', '-hls_init_time 1', '-pix_fmt yuv420p'] : [];
+const outputOptions = ENABLED ? ['-tune zerolatency', '-force_key_frames 1', '-hls_init_time 1'] : [];
 
 let hooks = null;          // functions supplied by index.js
 let state = 'idle';        // idle | starting | streaming
