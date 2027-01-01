@@ -15,7 +15,7 @@ process.setMaxListeners(50);
 
 const app = express();
 
-const VERSION = '2.5.3'; // version 2.5.3 - restore wallclock timestamps (stream stall fix)
+const VERSION = '2.5.4'; // version 2.5.4 - play on demand and yuv420 changes
 const ZIP_CODE = process.env.ZIP_CODE || '90210';
 const WS4KP_HOST = process.env.WS4KP_HOST || 'localhost';
 const WS4KP_PORT = process.env.WS4KP_PORT || '8080';
