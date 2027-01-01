@@ -1,5 +1,7 @@
 # Latest Update
 
+01/01/2027 version2.5.3 added on demand and yuv420 support
+
 10/21/2026 version2.5.2 Added another attempt to fix rare stream freezes
 
 10/03/2026 version2.5.1 - fix kiosk step (workingPage -> page)
@@ -147,6 +149,19 @@ Example: <http://192.168.1.131:9798/guide.xml>
 
 Latest additions
  6/21/25 Update:
+
+## On-Demand Mode (optional)
+
+By default the stream is encoded around the clock. With `ON_DEMAND=true` it is encoded only while someone is watching. The browser stays running with the weather page loaded, so only screenshots and FFmpeg stop. After a minute without viewers the page's slideshow is also paused to save CPU; its clock and weather data stay current. A screenshot that hangs is abandoned and the browser relaunched.
+
+	•  ON_DEMAND: Set to `true` to enable (default: false)
+
+	•  ON_DEMAND_IDLE_MINUTES: Stop encoding after this many minutes without a stream request (default: 5)
+
+- A request for the stream (`/stream/stream.m3u8` or a segment) starts the encoder. `/playlist.m3u`, `/guide.xml`, `/health` and `HEAD` requests do not.
+- The first request is held until the stream is playable, usually a few seconds.
+- All viewers share one encoder.
+- `/health` returns 200 while idle and includes `mode` and `state` (`idle`, `starting` or `streaming`). After a failed start it replaces the browser and tries again by itself; it returns 503 only if that also fails, or the browser cannot be launched.
 
 ## Music Configuration
 
