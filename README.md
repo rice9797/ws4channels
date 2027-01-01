@@ -1,5 +1,7 @@
 # Latest Update
 
+01/01/2027 version2.5.3 added on demand and yuv420 support
+
 10/21/2026 version2.5.2 Added another attempt to fix rare stream freezes
 
 10/03/2026 version2.5.1 - fix kiosk step (workingPage -> page)
