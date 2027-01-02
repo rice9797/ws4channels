@@ -1,5 +1,7 @@
 # Latest Update
 
+01/01/2027 version2.7.0 - ON_DEMAND mode merged, CHANNEL_NUMBER works, FRAME_RATE validated + high frame rates (screencast capture), shuffle music fix, recursive music scan, daily restart, HLS master playlist, VIDEO_OPTIONS=hardware|software.  Lots of changes, please report any bugs.
+
 01/01/2027 version2.5.3 added on demand and yuv420 support
 
 10/21/2026 version2.5.2 Added another attempt to fix rare stream freezes

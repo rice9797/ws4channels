@@ -128,7 +128,9 @@ const isHealthy = () => !repairFailed && browserFailures < BROWSER_FAILURES_UNHE
 
 async function browserAlive(limit = BROWSER_PING_TIMEOUT_MS) {
   const { browser, page } = hooks.get();
-  if (!browser || !browser.isConnected() || !page || page.isClosed()) return false;
+  // newer Puppeteer versions replaced browser.isConnected() with the browser.connected property
+  const connected = typeof browser?.isConnected === 'function' ? browser.isConnected() : browser?.connected;
+  if (!browser || !connected || !page || page.isClosed()) return false;
   return withTimeout(page.evaluate(() => true), limit).then(() => true, () => false);
 }
 
